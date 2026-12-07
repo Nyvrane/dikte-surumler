@@ -1,0 +1,25 @@
+# Elle çalıştırılır (Actions > Sürüm yayınla > Run workflow).
+# "surum-dosyalari" dalındaki Dikte.exe ve Dikte.exe.sha256'yı, SURUM dosyasındaki numarayla
+# normal (ön sürüm olmayan) "latest" sürüm olarak yayınlar.
+name: Sürüm yayınla
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: surum-dosyalari
+          lfs: false
+      - name: Dosyaları denetle ve sürümü yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SURUM="$(tr -d ' \r\n' < SURUM)"
+          echo "$(tr -d ' \r\n' < Dikte.exe.sha256)  Dikte.exe" | sha256sum -c -
+          gh release create "v$SURUM" Dikte.exe Dikte.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target main \
+            --title "v$SURUM" --notes "v$SURUM" --latest
