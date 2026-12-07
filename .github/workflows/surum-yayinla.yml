@@ -1,9 +1,16 @@
 # Elle çalıştırılır (Actions > Sürüm yayınla > Run workflow).
 # "surum-dosyalari" dalındaki Dikte.exe ve Dikte.exe.sha256'yı, SURUM dosyasındaki numarayla
 # normal (ön sürüm olmayan) "latest" sürüm olarak yayınlar.
+# main dalında imza_acik_anahtar.txt varsa "imza" kutusu zorunludur: imza bu açık anahtarla,
+# bu sürüm ve bu EXE için doğrulanmazsa sürüm yayınlanmaz. İmza Dikte.exe.sig olarak eklenir.
 name: Sürüm yayınla
 on:
   workflow_dispatch:
+    inputs:
+      imza:
+        description: "İmza (imza sayfasından kopyalanan 128 karakter)"
+        required: false
+        type: string
 permissions:
   contents: write
 jobs:
@@ -14,12 +21,43 @@ jobs:
         with:
           ref: surum-dosyalari
           lfs: false
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: ana
+          lfs: false
       - name: Dosyaları denetle ve sürümü yayınla
         env:
           GH_TOKEN: ${{ github.token }}
+          IMZA: ${{ inputs.imza }}
         run: |
+          set -eu
           SURUM="$(tr -d ' \r\n' < SURUM)"
-          echo "$(tr -d ' \r\n' < Dikte.exe.sha256)  Dikte.exe" | sha256sum -c -
-          gh release create "v$SURUM" Dikte.exe Dikte.exe.sha256 \
+          OZET="$(tr -d ' \r\n' < Dikte.exe.sha256 | tr 'A-F' 'a-f')"
+          echo "$OZET  Dikte.exe" | sha256sum -c -
+          DOSYALAR="Dikte.exe Dikte.exe.sha256"
+          IMZA="$(printf '%s' "$IMZA" | tr -d ' \r\n\t' | tr 'A-F' 'a-f')"
+          if [ -f ana/imza_acik_anahtar.txt ]; then
+            ACIK="$(tr -d ' \r\n' < ana/imza_acik_anahtar.txt)"
+            if ! printf '%s' "$IMZA" | grep -Eq '^[0-9a-f]{128}$'; then
+              echo "::error::İmza eksik ya da bozuk (128 onaltılık karakter olmalı). Sürüm yayınlanmadı."
+              exit 1
+            fi
+            hex() { python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$1"; }
+            hex "302a300506032b6570032100$ACIK" > /tmp/acik.der
+            openssl pkey -pubin -inform DER -in /tmp/acik.der -out /tmp/acik.pem
+            printf 'dikte-guncelleme-1\n%s\n%s\n' "$SURUM" "$OZET" > /tmp/metin
+            hex "$IMZA" > /tmp/imza.bin
+            if ! openssl pkeyutl -verify -pubin -inkey /tmp/acik.pem -rawin -in /tmp/metin -sigfile /tmp/imza.bin; then
+              echo "::error::İmza bu sürüm (v$SURUM) ve bu EXE için doğrulanamadı. Sürüm yayınlanmadı."
+              exit 1
+            fi
+            printf '%s\n' "$IMZA" > Dikte.exe.sig
+            DOSYALAR="$DOSYALAR Dikte.exe.sig"
+          elif [ -n "$IMZA" ]; then
+            printf '%s\n' "$IMZA" > Dikte.exe.sig
+            DOSYALAR="$DOSYALAR Dikte.exe.sig"
+          fi
+          gh release create "v$SURUM" $DOSYALAR \
             --repo "$GITHUB_REPOSITORY" --target main \
             --title "v$SURUM" --notes "v$SURUM" --latest
